@@ -132,10 +132,15 @@ for (const name of fs.readdirSync(corpus)) {
 }
 
 const launcher = path.join(here, "../statechart");
+const canonical = (file: string) => {
+  let result = path.parse(file).root;
+  for (const part of file.split(path.sep).filter(Boolean)) result = fs.realpathSync(path.join(result, part));
+  return result;
+};
 
 const launcherTools = () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-bin-"));
-  for (const tool of ["dirname", "readlink", "sed"]) {
+  for (const tool of ["basename", "dirname", "readlink", "sed"]) {
     const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
     fs.symlinkSync(found.stdout.trim(), path.join(bin, tool));
   }
@@ -147,21 +152,34 @@ const linkedLauncher = () => {
   const [first, second] = [path.join(links, "a"), path.join(links, "b")];
   fs.mkdirSync(first);
   fs.mkdirSync(second);
-  fs.symlinkSync(path.relative(second, launcher), path.join(second, "statechart"));
-  fs.symlinkSync(path.join(second, "statechart"), path.join(first, "statechart"));
+  fs.symlinkSync(path.relative(canonical(second), canonical(launcher)), path.join(second, "statechart"));
+  fs.symlinkSync(path.relative(first, path.join(second, "statechart")), path.join(first, "statechart"));
   return path.join(first, "statechart");
+};
+
+const hiddenParentLink = () => {
+  const links = canonical(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-hidden-parent-")));
+  const link = path.join(links, "first", "second", "statechart");
+  const intoRoot = path.relative(path.dirname(link), path.parse(link).root);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(path.join(intoRoot, canonical(launcher).slice(path.parse(launcher).root.length)), link);
+  assert.equal(intoRoot.startsWith(".."), true);
+  return path.join(links, "first", "second", "statechart");
 };
 
 for (const [how, command] of [
   ["by its own path", () => launcher],
   ["through an absolute and a relative symlink", linkedLauncher],
+  ["through a relative symlink with no shared absolute prefix", hiddenParentLink],
 ] satisfies [string, () => string][]) {
   test(`the launcher reached ${how} writes the committed chart on this Node`, () => {
     const dir = path.join(corpus, "MediaPlayer");
+    const linked = command();
     const r = run(dir, {
-      command: [command()],
+      command: [linked],
       env: { PATH: `${path.dirname(process.execPath)}${path.delimiter}${launcherTools()}` },
     });
+    assert.equal(r.error, undefined, `${linked}: ${String(r.error)}`);
     assert.equal(r.stderr, "");
     assert.equal(r.status, 1);
     assert.equal(read(path.join(r.out, "chart.mmd")), read(path.join(dir, "chart.mmd")));

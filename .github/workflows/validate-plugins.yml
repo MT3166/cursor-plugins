@@ -3,6 +3,7 @@ name: Validate plugins
 on:
   pull_request:
     paths:
+      - ".agents/plugins/marketplace.json"
       - ".cursor-plugin/marketplace.json"
       - ".claude-plugin/marketplace.json"
       - "**/plugin.json"
@@ -29,7 +30,9 @@ jobs:
         run: node scripts/validate-plugins.mjs
 
       - name: Check generated pstack harness trees
-        run: node scripts/generate-pstack-harness-trees.mjs --check
+        run: |
+          node scripts/generate-pstack-harness-trees.mjs --check
+          node --test scripts/test-pstack-harness-trees.mjs
 
       - name: Test pstack skill scripts
         run: node --disable-warning=ExperimentalWarning --test pstack/skills/*/scripts/test/*.test.ts

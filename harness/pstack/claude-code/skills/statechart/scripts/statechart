@@ -7,6 +7,9 @@ while [ -L "$self" ]; do
     *) self=$(dirname "$self")/$link ;;
   esac
 done
+dir=$(dirname "$self")
+base=$(basename "$self")
+self=$(cd "$dir" && pwd -P)/$base
 entry=$(dirname "$self")/statechart.ts
 version() {
   command -v "$1" >/dev/null || { echo 0; return; }

@@ -9,18 +9,20 @@ const PSTACK = join(ROOT, "pstack");
 const SKILLS = join(PSTACK, "skills");
 // Outside pstack/ so Cursor, which copies the whole plugin folder, does not install this tree too.
 const OUT = join(ROOT, "harness", "pstack");
-const TREE = "claude-code";
-const ADAPTER = "docs/harness/claude-code.md";
+const HOSTS = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+  ["dsh", "DeepSeek Harness"],
+]);
 const GUIDE = "docs/guide";
-const MANIFESTS = ["plugin.json", ".claude-plugin/plugin.json"];
 const COMMAND = "node scripts/generate-pstack-harness-trees.mjs";
 const GITHUB = "https://github.com/cursor/plugins";
 const LINK = /\]\(([^)\s]+)\)/g;
 const README = `# pstack harness tree
 
-This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/${ADAPTER}\`, \`pstack/README.md\`, \`pstack/LICENSE\`, and \`pstack/plugin.json\`. Do not edit it by hand.
+This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/docs/harness\`, \`pstack/README.md\`, \`pstack/LICENSE\`, \`pstack/plugin.json\`, and \`scripts/pstack-dsh\`. Do not edit it by hand.
 
-Cursor uses \`pstack/\` directly, and Claude Code installs \`${TREE}/\`. The tree leaves out the rest of \`pstack/\`, such as \`pstack/automations\` and \`pstack/assets\`. A relative link to a pstack file that the tree leaves out points at that file on GitHub \`main\` instead.
+Cursor uses \`pstack/\` directly. Claude Code installs \`claude-code/\`, Codex installs \`codex/\`, and DeepSeek Harness installs \`dsh/\`. Each tree includes an adapter and installation instructions for its host. A relative link to an omitted pstack file points at that file on GitHub \`main\` instead.
 
 After editing those sources, run \`${COMMAND}\` from the repository root and commit the result.
 `;
@@ -51,6 +53,68 @@ const TERMS = [
 ];
 const ROUTE_KEY = "Run another pstack skill";
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const CODEX_MODEL_SECTION = /## Subagents\n\n\*\*Use `subagent_type: "poteto-agent"`[\s\S]*?(?=\n## Writing the reply)/;
+const CODEX_MODEL_SECTION_BODY = `## Subagents
+
+The skill picker exposes this workflow. A spawned Codex role may expose a different tool set.
+
+Use the generated Codex role for each delegated job. Every child brief starts with \`Read <pstack>/skills/poteto-mode/worker.md before anything else.\` and includes the goal, scope, verification, and report shape. Use \`fork_turns: "none"\` so the child works from its brief. If delegation is unavailable, perform the supported checks inline and report which independent checks were skipped.
+
+| Job | Codex role |
+| --- | --- |
+| Features and refactoring | \`pstack-feature\` |
+| Bug fixes | \`pstack-bug-fix\` |
+| One performance fix | \`pstack-perf-issue\` |
+| Sustained metric improvement | \`pstack-hillclimb\` |
+| Architecture, product judgment, or prose | \`pstack-judgment-prose\` |
+| Independent swarm slices | \`pstack-swarm-worker\` |
+| Arena candidates and cross-judge | \`pstack-arena-astra\`, \`pstack-arena-terra\`, \`pstack-cross-judge-astra\` |
+| Adversarial review | \`pstack-reviewer-fable-equivalent\`, \`pstack-reviewer-terra\`, \`pstack-reviewer-astra\` |
+
+\`/setup-pstack\` fills these role files under \`$CODEX_HOME/agents\`, preferring GPT models and falling back to another model available to the current agent when necessary. It preserves an existing model route. Codex registers each role by its inner \`name\`. The roles inherit the parent's model, reasoning effort, provider, permissions, and MCP servers unless their files set \`model\` and \`model_reasoning_effort\`. Re-run \`/setup-pstack\` to fill a missing role.
+
+Read the selected role file before delegation. Pass its role through \`agent_type\` when advertised. \`task_name\` is separate and accepts lowercase letters, digits and underscores. If the tool also offers explicit model or reasoning fields, pass the values from that role. Do not substitute Cursor model slugs. If the role is unavailable, use the parent model and report the inherited route. A role name in the prompt does not select that role file.
+
+If \`agent_type\` is absent, the current session cannot select a pstack role file. Use explicit model and effort fields only when offered. Otherwise run on the parent model and report that the configured role was not selected.
+
+Panels use available distinct models under the parent's provider. If the agent tool exposes no model selector or role support, run distinct review passes on the parent model and name that limitation. Verification runs on \`pstack-swarm-worker\` or the matching reviewer role.
+
+When reading the agent tool catalog, the canonical role name comes from the role file name. A picker suffix such as \`pstack-<role>\` does not establish that \`spawn_agent\` accepts that suffix.
+
+You own every subagent's work. Review the diff and write your own summary.
+
+**Fresh subagents by default.** Give a fix round, a follow-up, a retry, or the next queue item a fresh child with the original brief, every later directive, and the prior agent's report and branch. Resume an existing child only when its state is expensive to move.
+`;
+const CODEX_SKILL_MODEL_SECTIONS = new Map([
+  ["arena", {
+    from: /3\. Pick the runners from the `arena runners` line[\s\S]*?(?=\n4\. Give each candidate)/,
+    body: `3. Use the generated Codex roles and the models available under the parent's provider. Prefer \`pstack-feature\`, \`pstack-arena-astra\`, and \`pstack-arena-terra\` for distinct candidate passes. Pass each role through \`agent_type\` when advertised. If the tool also exposes explicit model or reasoning fields, use the values from that role file. Keep at least two candidates. When neither role nor model selection is available, run distinct candidate passes on the parent model and name that limitation.`,
+  }],
+  ["arena-judge", {
+    from: /After all Phase B candidates complete, spawn one readonly judge[\s\S]*?(?=\n## Phase D)/,
+    body: `After all Phase B candidates complete, use \`pstack-cross-judge-astra\` for a read-only judge. Prefer a different available model under the parent's provider when the agent tool exposes model selection. If only the parent model is available, run the judge as a separate pass and name that limitation. While you read in Phase D, the judge scores each candidate by path label on each rubric criterion and recommends a base.`,
+  }],
+  ["swarm", {
+    from: /3\. Pick the worker model from the `swarm workers` line[\s\S]*?(?=\n4\. Give each worker)/,
+    body: `3. Use \`pstack-swarm-worker\` for independent work and verification. Pass it through \`agent_type\` when advertised. If the tool also exposes explicit model or reasoning fields, pass the values from that role file. For a model race, name each available pstack role up front and use only models from the parent provider. When neither role nor model selection exists, run the workers on the parent model and name that limitation.`,
+  }],
+  ["swarm-fanout", {
+    from: /Spawn all N workers in one message with `subagent_type: generalPurpose`[\s\S]*?(?=\n## Phase C)/,
+    body: `Spawn all N workers together with \`fork_turns: "none"\`. Give each a self-contained brief, exact slice, verification method, and report shape. For workers that need an isolated checkout, use an available worktree tool and give the child its path. If the tool offers continuation, retain the child ID and use the exposed continuation field.`,
+  }],
+  ["interrogate", {
+    from: /Run Phase A steps 3 and 4 and Phase B of the \*\*arena\*\* skill, with four changes\.[\s\S]*?(?=\n> Break this change)/,
+    body: `Run Phase A steps 3 and 4 and Phase B of the **arena** skill with four review passes. Use the \`pstack-reviewer-*\` roles for the adversaries. Copy the scope's uncommitted changes into each isolated worktree. Prefer distinct available models under the parent provider when the tool exposes model selection. When it does not, run distinct passes on the parent model and name that limitation. Give each adversary the scope, the intent, and this brief:`,
+  }],
+]);
+const CODEX_PLAYBOOK_ROLES = new Map([
+  ["feature", "pstack-feature"],
+  ["bug-fix", "pstack-bug-fix"],
+  ["perf-issue", "pstack-perf-issue"],
+  ["hillclimb", "pstack-hillclimb"],
+  ["refactoring", "pstack-feature"],
+]);
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -91,14 +155,16 @@ for (const [skill, { usesCursorNames, wrap }] of classes) {
   if (usesCursorNames.size > 0 && !wrap) problems.push(`skills/${skill}/SKILL.md uses Cursor names but has no H1`);
   for (const key of usesCursorNames) users.set(key, [...(users.get(key) ?? []), skill]);
   // Cursor runs a skill by its folder name and Claude Code lists it by its frontmatter `name`, so the two must match. The Agent Skills spec limits both to SKILL_NAME.
-  const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(FRONTMATTER)?.[1] ?? "";
   const name = frontmatter.match(/^name:(.*)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2");
   if (name !== skill) problems.push(`skills/${skill}/SKILL.md has name ${JSON.stringify(name ?? "")}, not its folder name ${skill}`);
   if (!SKILL_NAME.test(skill) || skill.length > 64) problems.push(`skills/${skill} is not lowercase words joined by hyphens, at most 64 characters`);
 }
-const adapter = readFileSync(join(PSTACK, ADAPTER), "utf8");
-for (const [key, using] of users) {
-  if (!adapter.includes(key)) problems.push(`Claude Code adapter has no row for ${key}, used by ${using.join(", ")}`);
+for (const [host, label] of HOSTS) {
+  const adapter = readFileSync(join(PSTACK, `docs/harness/${host}.md`), "utf8");
+  for (const [key, using] of users) {
+    if (!adapter.includes(key)) problems.push(`${label} adapter has no row for ${key}, used by ${using.join(", ")}`);
+  }
 }
 for (const problem of problems) console.log(`FAIL ${problem}`);
 if (problems.length > 0) process.exit(1);
@@ -115,26 +181,99 @@ function has(files, path) {
   return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
 }
 
-function render() {
-  // Skills read the adapter, the guide, and the README at runtime, so Claude Code never fetches them.
+const upstream = file(join(PSTACK, "plugin.json"));
+const { name, version, description, license } = JSON.parse(upstream.bytes);
+
+function render(host, label) {
+  const adapter = `docs/harness/${host}.md`;
+  const hostDocs = host === "codex" ? walk(join(PSTACK, "docs", "harness", "codex")) : [];
   const copies = [
     ...walk(SKILLS),
     ...walk(join(PSTACK, "agents")),
     ...walk(join(PSTACK, GUIDE)),
-    join(PSTACK, ADAPTER),
+    ...hostDocs,
+    join(PSTACK, adapter),
     join(PSTACK, "README.md"),
   ];
   const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
   const line =
-    `In Claude Code, read [the Claude Code adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
-    "It maps the Cursor names in pstack skills to Claude Code.";
+    `In ${label}, read [the ${label} adapter](../../${adapter}) once per session before you follow this skill. ` +
+    `It maps the Cursor names in pstack skills to ${label}.`;
   for (const [skill, { wrap }] of classes) {
     const path = `skills/${skill}/SKILL.md`;
     const text = files.get(path).bytes.toString("utf8");
-    if (wrap) files.get(path).bytes = Buffer.from(text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`));
+    if (host === "codex" && skill === "setup-pstack") {
+      const body = (text.match(FRONTMATTER)?.[0] ?? "")
+        .replace(/^description:.*$/m, "description: Configure pstack's per-role models, preferring GPT, and reasoning budget in Codex. Use for /setup-pstack or changing pstack model choices.");
+      files.get(path).bytes = Buffer.from(`${body}\n# Setup pstack in Codex\n\nRead [the Codex setup workflow](../../docs/harness/codex/setup-pstack.md) and follow it.\n`);
+    } else if (host === "codex" && skill === "poteto-mode") {
+      files.get(path).bytes = Buffer.from(
+        text.replace(CODEX_MODEL_SECTION, `${CODEX_MODEL_SECTION_BODY}\n`).replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`),
+      );
+    } else if (host === "codex" && skill === "arena") {
+      const arena = CODEX_SKILL_MODEL_SECTIONS.get("arena");
+      const judge = CODEX_SKILL_MODEL_SECTIONS.get("arena-judge");
+      files.get(path).bytes = Buffer.from(
+        text.replace(arena.from, arena.body).replace(judge.from, judge.body)
+          .replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`),
+      );
+    } else if (host === "codex" && skill === "swarm") {
+      const workers = CODEX_SKILL_MODEL_SECTIONS.get("swarm");
+      const fanout = CODEX_SKILL_MODEL_SECTIONS.get("swarm-fanout");
+      files.get(path).bytes = Buffer.from(
+        text.replace(workers.from, workers.body).replace(fanout.from, fanout.body)
+          .replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`),
+      );
+    } else if (host === "codex" && skill === "interrogate") {
+      const fanout = CODEX_SKILL_MODEL_SECTIONS.get("interrogate");
+      files.get(path).bytes = Buffer.from(
+        text.replace(fanout.from, fanout.body).replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`),
+      );
+    } else if (wrap) {
+      files.get(path).bytes = Buffer.from(text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`));
+    }
+    const frontmatter = text.match(FRONTMATTER)?.[1] ?? "";
+    if (host === "codex" && /^disable-model-invocation: true\r?$/m.test(frontmatter)) {
+      files.set(`skills/${skill}/agents/openai.yaml`, {
+        bytes: Buffer.from("policy:\n  allow_implicit_invocation: false\n"),
+        executable: false,
+      });
+    }
+  }
+  if (host === "codex") {
+    for (const [playbook, role] of CODEX_PLAYBOOK_ROLES) {
+      const path = `skills/poteto-mode/playbooks/${playbook}.md`;
+      const content = files.get(path).bytes.toString("utf8");
+      files.get(path).bytes = Buffer.from(content
+        .replace(/configured (?:feature|bug-fix|perf-issue|hillclimb|refactoring) model \(default `claude-opus-5-5-xhigh-fast`\)/g, `\`${role}\` role`)
+        .replace(/configured (?:feature|bug-fix|perf-issue|hillclimb|refactoring) model/g, `\`${role}\` role`));
+    }
   }
   files.set("LICENSE", file(join(PSTACK, "LICENSE")));
-  for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
+  const addJson = (path, value) => files.set(path, { bytes: Buffer.from(`${JSON.stringify(value, null, 2)}\n`), executable: false });
+  if (host === "claude-code") {
+    files.set("plugin.json", upstream);
+    files.set(".claude-plugin/plugin.json", upstream);
+  } else if (host === "codex") {
+    addJson(".codex-plugin/plugin.json", { name, version, description, skills: "./skills/" });
+  } else if (host === "dsh") {
+    for (const path of ["index.js", "cordis.patch.yml"]) {
+      files.set(path, file(join(ROOT, "scripts", "pstack-dsh", path)));
+    }
+    addJson("package.json", {
+      name: "dsh-pstack",
+      version,
+      description,
+      license,
+      type: "module",
+      keywords: ["dsh-plugin", "pstack"],
+      exports: { ".": "./index.js", "./package.json": "./package.json" },
+      files: ["index.js", "cordis.patch.yml", "skills", "agents", "docs"],
+      engines: { dsh: ">=0.2.2-rc.5" },
+      dependencies: { yaml: "^2.4.2" },
+      dsh: { manifestVersion: 1, bundle: { patch: "./cordis.patch.yml" } },
+    });
+  }
   for (const [path, entry] of files) {
     if (!path.endsWith(".md")) continue;
     const text = entry.bytes.toString("utf8").replace(LINK, (link, href) => {
@@ -148,17 +287,19 @@ function render() {
   return files;
 }
 
-// Claude Code installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
+// Each host installs only its tree, so relative links must resolve inside that tree.
 // Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
-const files = render();
 const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
 const dangling = [];
-for (const [path, entry] of files) {
-  rendered.set(`${TREE}/${path}`, entry);
-  if (!path.endsWith(".md")) continue;
-  for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
-    const target = resolve(path, href);
-    if (target && !has(files, target)) dangling.push(`harness/pstack/${TREE}/${path} links to ${href}, which is not in the tree`);
+for (const [host, label] of HOSTS) {
+  const files = render(host, label);
+  for (const [path, entry] of files) {
+    rendered.set(`${host}/${path}`, entry);
+    if (!path.endsWith(".md")) continue;
+    for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
+      const target = resolve(path, href);
+      if (target && !has(files, target)) dangling.push(`harness/pstack/${host}/${path} links to ${href}, which is not in the tree`);
+    }
   }
 }
 for (const link of dangling) console.log(`FAIL ${link}`);
@@ -177,12 +318,12 @@ if (process.argv.includes("--check")) {
   }
   console.log("harness/pstack is up to date.");
 } else {
-  rmSync(OUT, { recursive: true, force: true });
+  rmSync(OUT, { recursive: true, force: true, maxRetries: 3 });
   for (const [path, { bytes, executable }] of rendered) {
     mkdirSync(dirname(join(OUT, path)), { recursive: true });
     writeFileSync(join(OUT, path), bytes);
     chmodSync(join(OUT, path), executable ? 0o755 : 0o644);
   }
   const wrapped = [...classes.values()].filter(({ wrap }) => wrap).length;
-  console.log(`${skills.length} skills, ${wrapped} SKILL.md files with the adapter line`);
+  console.log(`${HOSTS.size} harness trees with ${skills.length} skills each, ${wrapped} SKILL.md files with the adapter line per tree`);
 }
