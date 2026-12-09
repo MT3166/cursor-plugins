@@ -145,10 +145,27 @@ test("DSH installs a versioned Cordis bundle with the skills and role prompts", 
   const tree = "harness/pstack/dsh";
   assert.ok(exists(`${tree}/package.json`), "missing DSH package");
   const manifest = json(`${tree}/package.json`);
-  assert.equal(manifest.name, "dsh-pstack");
-  assert.equal(manifest.version, upstream.version);
+  assert.equal(manifest.name, "@maybemt/dsh-pstack");
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(manifest.dsh.manifestVersion, 1);
-  assert.match(text(`${tree}/${manifest.dsh.bundle.patch}`), /name: dsh-pstack/);
+  assert.match(text(`${tree}/${manifest.dsh.bundle.patch}`), /^\s+name: "@maybemt\/dsh-pstack"$/m);
   assert.ok(exists(`${tree}/${manifest.exports["."]}`));
   for (const directory of ["skills", "agents", "docs"]) assert.ok(manifest.files.includes(directory));
+});
+
+test("DSH registers pstack-prefixed skill names and preserves invocation policies", async () => {
+  const { apply } = await import(new URL("harness/pstack/dsh/index.js", root));
+  let provider;
+  apply({ skills: { registerProvider(factory) { provider = factory(); } } });
+
+  const skills = await provider.list();
+  assert.deepEqual(skills.map(({ name }) => name).sort(), sourceSkills.map((name) => `pstack-${name}`).sort());
+  const mode = skills.find(({ name }) => name === "pstack-poteto-mode");
+  assert.deepEqual(mode.invocation, { modelInvocable: false, userInvocable: true });
+  const loaded = await provider.get(mode);
+  assert.equal(loaded.name, "pstack-poteto-mode");
+  assert.match(loaded.resourceBase.path, /[/\\]skills[/\\]poteto-mode$/);
+  assert.match(loaded.content, /the DeepSeek Harness adapter/);
+  const setup = skills.find(({ name }) => name === "pstack-setup-pstack");
+  assert.deepEqual(setup.invocation, { modelInvocable: true, userInvocable: true });
 });

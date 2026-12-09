@@ -183,6 +183,7 @@ function has(files, path) {
 
 const upstream = file(join(PSTACK, "plugin.json"));
 const { name, version, description, license } = JSON.parse(upstream.bytes);
+const DSH_VERSION = "0.15.52";
 
 function render(host, label) {
   const adapter = `docs/harness/${host}.md`;
@@ -261,11 +262,16 @@ function render(host, label) {
       files.set(path, file(join(ROOT, "scripts", "pstack-dsh", path)));
     }
     addJson("package.json", {
-      name: "dsh-pstack",
-      version,
+      name: "@maybemt/dsh-pstack",
+      version: DSH_VERSION,
       description,
       license,
       type: "module",
+      repository: {
+        type: "git",
+        url: "git+https://github.com/MT3166/cursor-plugins.git",
+        directory: "harness/pstack/dsh",
+      },
       keywords: ["dsh-plugin", "pstack"],
       exports: { ".": "./index.js", "./package.json": "./package.json" },
       files: ["index.js", "cordis.patch.yml", "skills", "agents", "docs"],

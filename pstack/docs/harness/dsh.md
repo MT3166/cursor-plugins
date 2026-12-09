@@ -1,12 +1,22 @@
 # pstack in DeepSeek Harness
 
-Install the generated Cordis bundle into a DSH 0.2.2-rc.5 profile, using the path from this repository:
+Install the Cordis bundle from npm into a DSH 0.2.2-rc.5 profile:
+
+```sh
+dsh plugin --profile headless add @maybemt/dsh-pstack
+```
+
+For local development, install from the repository root:
 
 ```sh
 dsh plugin --profile headless add "file:$(pwd)/harness/pstack/dsh"
 ```
 
-Use `web` or `desktop` in place of `headless` for the corresponding initialized profile. If the package manager asks for skill approval, review its prompt. Restart the profile, then select `/poteto-mode` in an interactive conversation. In headless mode, prefix the task with `/poteto-mode`. The bundle contributes its skills to the profile's skill registry and preserves each skill's invocation policy. An existing project or user skill with the same name takes precedence over a bundled skill.
+Use `web` in place of `headless` for the corresponding initialized profile. The Electron application manages the `desktop` profile. If the package manager asks for skill approval, review its prompt. Restart the profile, then select `/pstack-poteto-mode` in an interactive conversation or start a headless task with `/pstack-poteto-mode`.
+
+If this profile already has the old, unscoped `dsh-pstack` dependency, remove it before installing `@maybemt/dsh-pstack`. Both packages use the same Cordis plugin ID.
+
+The bundle registers every skill with a `pstack-` prefix and preserves each skill's invocation policy. DSH's skill names and slash invocations use kebab case. For example, `/poteto-mode` from an older DSH package becomes `/pstack-poteto-mode`, and `/no-prose` becomes `/pstack-no-prose`. An existing project or user skill with the same prefixed name takes precedence over the bundled skill.
 
 ## Tools
 
@@ -17,7 +27,7 @@ Read paths relative to the base directory included with the loaded skill. The bu
 | `Task` | Use `subagent` with a short `description` and self-contained `prompt`. The tool returns an ID and DSH delivers the result as a parent notification. If nothing else is pending, end the turn so the host can resume it when the child settles. If delegation is unavailable, perform the supported checks inline and report which independent passes were skipped. |
 | `AskQuestion` | Use `ask_user_question` when offered, or ask in chat for a decision only the user can make. |
 | todolist | Use `todo_write` if offered, or keep the steps in the session. |
-| Run another pstack skill | Read `skills/<name>/SKILL.md` from the same installed bundle. The `skill` tool accepts model-invocable skills only. Read a manual-only skill directly when an explicitly invoked pstack workflow calls it. |
+| Run another pstack skill | Use `skill({ name: "pstack-<name>" })` for a model-invocable skill, or read `skills/<name>/SKILL.md` from the same installed bundle. Keep the original directory name when reading a file, including for manual-only skills called by an explicitly invoked workflow. |
 | `generalPurpose`, `poteto-agent`, `comment-sicko` | For a named pstack role, prepend the body of `agents/<role>.md` to the `subagent` prompt. Give `poteto-agent` the absolute paths to `poteto-mode/SKILL.md` and `worker.md`; use those paths in place of its Cursor plugin lookup. |
 | `readonly: true` | Instruct the child to make no changes and check the worktree status. A prompt alone does not enforce read-only permissions. |
 | `environment: "cloud"`, `cloud_base_branch` | Use a local Git worktree at the requested base when isolation is needed, and pass it as `cwd` if the tool exposes it. Skip requirements that need a real Cursor cloud agent. |

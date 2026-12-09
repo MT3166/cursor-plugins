@@ -21,7 +21,7 @@ export function apply(ctx) {
         throw new Error(`dsh-pstack: invalid skill metadata in ${path}`);
       }
       return {
-        name: metadata.name,
+        name: `pstack-${metadata.name}`,
         description: metadata.description,
         invocation: {
           modelInvocable: metadata["disable-model-invocation"] !== true,

@@ -1,9 +1,14 @@
 {
-  "name": "dsh-pstack",
-  "version": "0.15.51",
+  "name": "@maybemt/dsh-pstack",
+  "version": "0.15.52",
   "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MT3166/cursor-plugins.git",
+    "directory": "harness/pstack/dsh"
+  },
   "keywords": [
     "dsh-plugin",
     "pstack"

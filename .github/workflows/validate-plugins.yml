@@ -24,7 +24,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-save ajv ajv-formats fast-check@4.5.3
+        run: npm install --no-save ajv ajv-formats fast-check@4.5.3 yaml@^2.4.2
 
       - name: Validate plugin definitions
         run: node scripts/validate-plugins.mjs
