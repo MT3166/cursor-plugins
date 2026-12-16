@@ -39,7 +39,7 @@ test("Codex marketplace installs the generated skill plugin", () => {
   assert.equal(entry?.source.path, "./harness/pstack/codex");
   const manifest = json(`${entry.source.path}/.codex-plugin/plugin.json`);
   assert.equal(manifest.name, upstream.name);
-  assert.equal(manifest.version, upstream.version);
+  assert.equal(manifest.version, json("harness/pstack/dsh/package.json").version);
   assert.equal(manifest.skills, "./skills/");
   for (const name of sourceSkills) {
     const skill = `${entry.source.path}/skills/${name}`;
@@ -168,4 +168,106 @@ test("DSH registers pstack-prefixed skill names and preserves invocation policie
   assert.match(loaded.content, /the DeepSeek Harness adapter/);
   const setup = skills.find(({ name }) => name === "pstack-setup-pstack");
   assert.deepEqual(setup.invocation, { modelInvocable: true, userInvocable: true });
+});
+
+test("Codex reconfigures budgets, preserves custom routes and validates before writing", () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-budget-"));
+  const script = new URL("harness/pstack/codex/skills/setup-pstack/scripts/install-roles.mjs", root);
+  const run = (budget, model, models) => JSON.parse(execFileSync(process.execPath, [
+    script.pathname, "--codex-home", home, "--budget", budget, "--model", model,
+    "--catalog-json", JSON.stringify({ models }),
+  ], { encoding: "utf8", stdio: "pipe" }));
+  const models = ["gpt-a", "gpt-b"].map(slug => ({ slug, supported_reasoning_levels: ["medium", "high", "xhigh"] }));
+  models.push({ slug: "gpt-custom", supported_reasoning_levels: [{ effort: "medium" }, { effort: "high" }] });
+  run("large", "gpt-a", models);
+  const feature = join(home, "agents", "pstack-feature.toml");
+  const bug = join(home, "agents", "pstack-bug-fix.toml");
+  writeFileSync(feature, readFileSync(feature, "utf8").replace('model = "gpt-a"', 'model = "gpt-custom" # keep'));
+  run("small", "gpt-b", models);
+  assert.match(readFileSync(bug, "utf8"), /model = "gpt-b"\nmodel_reasoning_effort = "medium"/);
+  assert.match(readFileSync(feature, "utf8"), /"gpt-custom" # keep\nmodel_reasoning_effort = "medium"/);
+  run("large", "gpt-b", models);
+  assert.match(readFileSync(feature, "utf8"), /model_reasoning_effort = "high"/);
+  assert.equal(run("large", "gpt-b", models).changed.length, 0);
+  const before = readFileSync(bug, "utf8");
+  assert.throws(() => run("small", "gpt-a", models.slice(0, 2)), /gpt-custom/);
+  assert.equal(readFileSync(bug, "utf8"), before);
+  assert.throws(() => run("small", "gpt-missing", models), /gpt-missing/);
+});
+
+test("DSH setup uses native discovery and stores a profile-specific fallback", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-dsh-"));
+  const { apply } = await import(new URL("harness/pstack/dsh/index.js", root));
+  let provider;
+  apply({ profileContext: { dir: home }, skills: { registerProvider(factory) { provider = factory(); } } });
+  const list = await provider.list();
+  const load = async name => (await provider.get(list.find(s => s.name === name))).content;
+  const setup = await load("pstack-setup-pstack");
+  assert.doesNotMatch(setup, /\.cursor|claude-opus|gemini-|AskQuestion/);
+  assert.match(setup, /ask_user_question/);
+  assert.match(setup, /list_subagent_models/);
+  for (const budget of ["large", "medium", "small"]) assert.ok(setup.includes('/pstack-setup-pstack ' + budget));
+  const script = new URL("harness/pstack/dsh/skills/setup-pstack/scripts/setup.mjs", root);
+  const run = budget => JSON.parse(execFileSync(process.execPath, [script.pathname, "--profile-dir", home,
+    "--budget", budget, "--catalog-json", JSON.stringify({ models: [{ provider: "local", slug: "other", supported_reasoning_levels: ["medium", "high"] }] }),
+  ], { encoding: "utf8" }));
+  assert.equal(run("large").effort, "high");
+  assert.equal(run("small").effort, "medium");
+  assert.match(await load("pstack-poteto-mode"), /"provider":"local","model":"other","reasoning_effort":"medium"/);
+});
+
+test("Codex migrates legacy generated roles and omits unsupported presets", () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-legacy-"));
+  const script = new URL("harness/pstack/codex/skills/setup-pstack/scripts/install-roles.mjs", root);
+  const run = (model, levels) => JSON.parse(execFileSync(process.execPath, [
+    script.pathname, "--codex-home", home, "--budget", "large", "--model", model,
+    "--catalog-json", JSON.stringify({ models: [{ slug: model, supported_reasoning_levels: levels }] }),
+  ], { encoding: "utf8" }));
+  run("gpt-old", ["medium", "xhigh"]);
+  const path = join(home, "agents", "pstack-feature.toml");
+  writeFileSync(path, readFileSync(path, "utf8").replace(/^# pstack-managed-model: .*\n/, ""));
+  const result = run("gpt-new", ["high"]);
+  assert.deepEqual(result.profiles, ["pstack-large", "pstack-medium"]);
+  assert.equal(existsSync(join(home, "pstack-small.config.toml")), false);
+  assert.match(readFileSync(path, "utf8"), /model = "gpt-new"\nmodel_reasoning_effort = "high"/);
+  assert.equal(run("gpt-new", []).effort, null);
+  assert.doesNotMatch(readFileSync(path, "utf8"), /model_reasoning_effort/);
+});
+
+function setupFixture() {
+  const home = mkdtempSync(join(tmpdir(), "pstack-preserve-"));
+  const script = new URL("harness/pstack/codex/skills/setup-pstack/scripts/install-roles.mjs", root);
+  const run = (budget, model, levels = ["medium", "high", "xhigh"]) => JSON.parse(execFileSync(process.execPath, [
+    script.pathname, "--codex-home", home, "--budget", budget, "--model", model,
+    "--catalog-json", JSON.stringify({ models: [{ slug: model, supported_reasoning_levels: levels }] }),
+  ], { encoding: "utf8", stdio: "pipe" }));
+  run("large", "gpt-a");
+  return { home, run };
+}
+
+test("Codex updates only root fields after multiline instructions", () => {
+  const { home, run } = setupFixture();
+  const path = join(home, "agents", "pstack-feature.toml");
+  for (const delimiter of ['"""', "'''"]) {
+    const before = [
+      'name = "pstack-feature"', 'model = "gpt-a"', 'developer_instructions = ' + delimiter,
+      '[example]', 'model_reasoning_effort = "example"', delimiter, 'model_reasoning_effort = "xhigh" # actual',
+      '[nested]', 'model_reasoning_effort = "high"', '',
+    ].join("\r\n");
+    writeFileSync(path, before);
+    run("small", "gpt-a");
+    assert.equal(readFileSync(path, "utf8"), before.replace('"xhigh"', '"medium"'));
+  }
+});
+
+test("Codex keeps custom preset settings, comments and unsupported edited presets", () => {
+  const { home, run } = setupFixture();
+  const large = join(home, "pstack-large.config.toml");
+  const small = join(home, "pstack-small.config.toml");
+  const extra = '# custom\nsandbox_mode = "read-only"\n[settings]\nmodel = "other"\n';
+  for (const path of [large, small]) writeFileSync(path, readFileSync(path, "utf8") + extra);
+  const before = readFileSync(small, "utf8");
+  run("large", "gpt-b", ["high"]);
+  assert.equal(readFileSync(large, "utf8"), before.replace('small', 'large').replace('gpt-a', 'gpt-b').replace('medium', 'high'));
+  assert.equal(readFileSync(small, "utf8"), before);
 });

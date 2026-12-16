@@ -52,10 +52,10 @@ Check `$CODEX_HOME/magpie-models.json` when it exists, then the model catalog ex
 Resolve this skill's directory, then run:
 
 ```sh
-node <skill-dir>/scripts/install-roles.mjs --budget <large|medium|small> --model <available-model> [--allow-non-gpt]
+node <skill-dir>/scripts/install-roles.mjs --budget <large|medium|small> --model <available-model> --catalog <active-catalog.json> [--allow-non-gpt]
 ```
 
-The script defaults `CODEX_HOME` to `$CODEX_HOME` or `~/.codex`. It accepts any model available to the current Codex provider, fills missing role files under `agents/`, and preserves an existing file that already sets a model. Pass `--allow-non-gpt` only after confirming that the selected model is available and no GPT model is available for this agent. The role set follows the playbooks:
+The script defaults `CODEX_HOME` to `$CODEX_HOME` or `~/.codex`. It accepts any model available to the current Codex provider, fills missing role files under `agents/`, and updates reasoning on existing roles while preserving custom models and instructions. Pass `--allow-non-gpt` only after confirming that the selected model is available and no GPT model is available for this agent. The role set follows the playbooks:
 
 - `pstack-feature`, `pstack-bug-fix`, `pstack-perf-issue`, and `pstack-hillclimb` handle code work.
 - `pstack-judgment-prose` handles architecture, product judgment, and prose.
@@ -67,7 +67,9 @@ Each file's inner `name` is the file stem, so spawned pstack children use the sa
 
 For a custom home, add `--codex-home <home>`. The command prints the resolved home, model, route preference, effort, roles, and preset profiles. It writes `$CODEX_HOME/pstack-<large|medium|small>.config.toml` for top-level sessions. Confirm that it completed and tell the user to start a new session.
 
-Re-running this file keeps existing role routes and fills missing files. Delete a role file before rerunning when you want setup to regenerate that role.
+Always supply the active provider catalog. Prefer the configured model_catalog_json path when it matches the current session. Otherwise pass --catalog-json with a shell-quoted JSON object of the form {"models":[{"slug":"<available-model>","supported_reasoning_levels":["medium","high"]}]} using only verified routes and levels, including custom roles. An empty list of levels means the provider has no effort control. If discovery fails, stop before writing. A legacy direct script call without a catalog is unverified.
+
+Re-running setup updates managed models and all role budgets. Existing unmarked custom models stay pinned. An unavailable pin stops setup before any write. Identify the affected role and ask for a replacement. Report each actual route, reduced effort or provider default, changed files and preserved custom selections. Check catalogChecked and distinguish written configuration from a role loaded in a new session.
 
 Codex may limit the per-role model chosen by a global setting, so inspect the role's resolved model in a new session. If the parent model differs from the requested model, report the inherited route. Use the matching pstack role through `agent_type`. If the current `spawn_agent` schema advertises an explicit override, pass values from that role file. For panels, choose from available pstack roles under the same outer API and provider as the parent and name the actual seats in the report.
 
@@ -75,7 +77,7 @@ Read the `spawn_agent` schema before delegating. `task_name` is the child's disp
 
 If the `spawn_agent` schema does not expose `agent_type`, the session cannot apply a pstack role file through that tool. Report that the setup wrote the files but this session lacks role selection. Use explicit model and effort fields only when the active tool advertises them. Otherwise continue with the parent model and say that the per-role route was not selected.
 
-The launcher can start a fresh session with `codex -p pstack-<budget>`. The preset sets `model` and `model_reasoning_effort`; the session can then reuse a generated role's `developer_instructions`. Use this when the user needs a top-level pstack route before multi-agent support is available. Leave the running profile unchanged and tell the user which preset is available.
+The generated preset files are standalone snippets. Import a snippet through the host configuration mechanism before selecting a named profile.
 
 Codex role files inherit the parent's permissions, provider, and MCP servers. An unavailable model or effort causes setup to stop with the command's error. Recheck the active provider catalog, select another available model, and rerun the installer. Do not substitute an unavailable Cursor model.
 

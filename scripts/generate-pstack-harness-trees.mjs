@@ -72,7 +72,7 @@ Use the generated Codex role for each delegated job. Every child brief starts wi
 | Arena candidates and cross-judge | \`pstack-arena-astra\`, \`pstack-arena-terra\`, \`pstack-cross-judge-astra\` |
 | Adversarial review | \`pstack-reviewer-fable-equivalent\`, \`pstack-reviewer-terra\`, \`pstack-reviewer-astra\` |
 
-\`/setup-pstack\` fills these role files under \`$CODEX_HOME/agents\`, preferring GPT models and falling back to another model available to the current agent when necessary. It preserves an existing model route. Codex registers each role by its inner \`name\`. The roles inherit the parent's model, reasoning effort, provider, permissions, and MCP servers unless their files set \`model\` and \`model_reasoning_effort\`. Re-run \`/setup-pstack\` to fill a missing role.
+\`/setup-pstack\` fills these role files under \`$CODEX_HOME/agents\`, preferring GPT models and falling back to another model available to the current agent when necessary. It updates budgets while preserving custom models. Codex registers each role by its inner \`name\`. The roles inherit the parent's model, reasoning effort, provider, permissions, and MCP servers unless their files set \`model\` and \`model_reasoning_effort\`. Re-run \`/setup-pstack\` to fill a missing role.
 
 Read the selected role file before delegation. Pass its role through \`agent_type\` when advertised. \`task_name\` is separate and accepts lowercase letters, digits and underscores. If the tool also offers explicit model or reasoning fields, pass the values from that role. Do not substitute Cursor model slugs. If the role is unavailable, use the parent model and report the inherited route. A role name in the prompt does not select that role file.
 
@@ -183,7 +183,7 @@ function has(files, path) {
 
 const upstream = file(join(PSTACK, "plugin.json"));
 const { name, version, description, license } = JSON.parse(upstream.bytes);
-const DSH_VERSION = "0.15.52";
+const COMMUNITY_VERSION = "0.16.0";
 
 function render(host, label) {
   const adapter = `docs/harness/${host}.md`;
@@ -203,7 +203,11 @@ function render(host, label) {
   for (const [skill, { wrap }] of classes) {
     const path = `skills/${skill}/SKILL.md`;
     const text = files.get(path).bytes.toString("utf8");
-    if (host === "codex" && skill === "setup-pstack") {
+    if (host === "dsh" && skill === "setup-pstack") {
+      files.set(path, file(join(ROOT, "scripts", "pstack-dsh", "setup-pstack.md")));
+      files.set("skills/setup-pstack/scripts/setup.mjs", file(join(ROOT, "scripts", "pstack-dsh", "setup.mjs")));
+      files.delete("skills/setup-pstack/scripts/install-roles.mjs");
+    } else if (host === "codex" && skill === "setup-pstack") {
       const body = (text.match(FRONTMATTER)?.[0] ?? "")
         .replace(/^description:.*$/m, "description: Configure pstack's per-role models, preferring GPT, and reasoning budget in Codex. Use for /setup-pstack or changing pstack model choices.");
       files.get(path).bytes = Buffer.from(`${body}\n# Setup pstack in Codex\n\nRead [the Codex setup workflow](../../docs/harness/codex/setup-pstack.md) and follow it.\n`);
@@ -256,14 +260,17 @@ function render(host, label) {
     files.set("plugin.json", upstream);
     files.set(".claude-plugin/plugin.json", upstream);
   } else if (host === "codex") {
-    addJson(".codex-plugin/plugin.json", { name, version, description, skills: "./skills/" });
+    addJson(".codex-plugin/plugin.json", { name, version: COMMUNITY_VERSION, description, skills: "./skills/" });
   } else if (host === "dsh") {
+    const readme = file(join(ROOT, "scripts", "pstack-dsh", "README.md"));
+    readme.bytes = Buffer.from(readme.bytes.toString("utf8").replace("{{upstream}}", version).replace("{{release}}", COMMUNITY_VERSION));
+    files.set("README.md", readme);
     for (const path of ["index.js", "cordis.patch.yml"]) {
       files.set(path, file(join(ROOT, "scripts", "pstack-dsh", path)));
     }
     addJson("package.json", {
       name: "@maybemt/dsh-pstack",
-      version: DSH_VERSION,
+      version: COMMUNITY_VERSION,
       description,
       license,
       type: "module",

@@ -100,7 +100,7 @@ Use the generated Codex role for each delegated job. Every child brief starts wi
 | Arena candidates and cross-judge | `pstack-arena-astra`, `pstack-arena-terra`, `pstack-cross-judge-astra` |
 | Adversarial review | `pstack-reviewer-fable-equivalent`, `pstack-reviewer-terra`, `pstack-reviewer-astra` |
 
-`/setup-pstack` fills these role files under `$CODEX_HOME/agents`, preferring GPT models and falling back to another model available to the current agent when necessary. It preserves an existing model route. Codex registers each role by its inner `name`. The roles inherit the parent's model, reasoning effort, provider, permissions, and MCP servers unless their files set `model` and `model_reasoning_effort`. Re-run `/setup-pstack` to fill a missing role.
+`/setup-pstack` fills these role files under `$CODEX_HOME/agents`, preferring GPT models and falling back to another model available to the current agent when necessary. It updates budgets while preserving custom models. Codex registers each role by its inner `name`. The roles inherit the parent's model, reasoning effort, provider, permissions, and MCP servers unless their files set `model` and `model_reasoning_effort`. Re-run `/setup-pstack` to fill a missing role.
 
 Read the selected role file before delegation. Pass its role through `agent_type` when advertised. `task_name` is separate and accepts lowercase letters, digits and underscores. If the tool also offers explicit model or reasoning fields, pass the values from that role. Do not substitute Cursor model slugs. If the role is unavailable, use the parent model and report the inherited route. A role name in the prompt does not select that role file.
 
