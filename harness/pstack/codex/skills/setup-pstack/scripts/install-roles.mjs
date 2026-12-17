@@ -122,6 +122,7 @@ function updateRoute(parsed, selected, level) {
 }
 
 const marker = /^# pstack-managed-model: (.+)\r?\n/;
+const pinned = /^# pstack-pinned-model\r?\n/;
 function configure(name, description, previous, legacyModel) {
   const initial = previous ?? [
     "name = " + toml(name), "description = " + toml(description), "model = " + toml(model),
@@ -132,12 +133,22 @@ function configure(name, description, previous, legacyModel) {
   const legacy = initial.includes("developer_instructions = " + toml(instructions(description)));
   const managed = initial.match(marker)?.[1];
   const original = managed ?? (legacy ? legacyModel ?? model : null);
-  const custom = previous !== null && original !== existing;
+  const custom = pinned.test(initial) || (previous !== null && original !== existing);
   const selected = custom ? existing : model;
   const level = resolveEffort(selected, budget, name);
   let content = updateRoute(parsed, selected, level).replace(marker, "");
-  if (!custom) content = "# pstack-managed-model: " + model + (initial.includes("\r\n") ? "\r\n" : "\n") + content;
+  const newline = initial.includes("\r\n") ? "\r\n" : "\n";
+  if (!custom) {
+    content = "# pstack-managed-model: " + model + newline + content;
+  } else if (!pinned.test(initial) && (managed || legacy)) {
+    // Remember a manual edit even when a later default coincides with the pin.
+    content = "# pstack-pinned-model" + newline + content;
+  }
   return { content, route: { model: selected, effort: level, custom } };
+}
+
+function ownsPreset(text, tier) {
+  return text?.split(/\r?\n/, 1)[0] === "# pstack profile: " + tier;
 }
 
 function preset(tier, slug, level) {
@@ -153,7 +164,7 @@ const routes = {};
 const profiles = [];
 try {
   const oldPreset = read(join(home, "pstack-large.config.toml"));
-  const legacyModel = oldPreset?.startsWith("# pstack profile: large") ? routeFields(oldPreset, "large").model.value : null;
+  const legacyModel = ownsPreset(oldPreset, "large") ? routeFields(oldPreset, "large").model.value : null;
   for (const [name, description] of Object.entries(ROLES)) {
     const path = join(agents, name + ".toml");
     const previous = read(path);
@@ -164,7 +175,7 @@ try {
   for (const tier of Object.keys(budgets)) {
     const path = join(home, "pstack-" + tier + ".config.toml");
     const previous = read(path);
-    if (previous !== null && !previous.startsWith("# pstack profile: " + tier)) {
+    if (previous !== null && !ownsPreset(previous, tier)) {
       throw new Error("Refusing to replace a custom preset: " + path);
     }
     const parsed = previous === null ? null : routeFields(previous, path);

@@ -6,8 +6,11 @@ const ladder = ["low", "medium", "high", "xhigh"];
 export const isGPT = model => /(?:^|\/)gpt(?:-|$)/i.test(model);
 
 export function catalog(values) {
-  if (values.catalog && values["catalog-json"]) throw new Error("Supply only one model catalog");
-  const raw = values.catalog ? readFileSync(values.catalog, "utf8") : values["catalog-json"];
+  const path = values.catalog;
+  const inline = values["catalog-json"];
+  if (path !== undefined && inline !== undefined) throw new Error("Supply only one model catalog");
+  if (path?.trim() === "" || inline?.trim() === "") throw new Error("Model catalog argument cannot be empty");
+  const raw = path !== undefined ? readFileSync(path, "utf8") : inline;
   if (raw === undefined) return null;
   const { models } = JSON.parse(raw);
   if (!Array.isArray(models)) throw new Error("Expected a models array");

@@ -13,8 +13,23 @@ const models = catalog(values);
 if (!models || models.some(m => typeof m.provider !== "string" || !m.provider.trim())) {
   throw new Error("Supply authorized DSH provider/model pairs and their reasoning levels");
 }
-const selected = models.find(m => isGPT(m.slug)) ?? models[0];
-const effort = effortFor(values.budget, selected);
+
+function selectRoute(models, budget) {
+  let fallback;
+  for (const entry of models) {
+    try {
+      const candidate = { selected: entry, effort: effortFor(budget, entry) };
+      if (isGPT(entry.slug)) return candidate;
+      fallback ??= candidate;
+    } catch (error) {
+      if (error.code !== "UNSUPPORTED_BUDGET") throw error;
+    }
+  }
+  if (fallback) return fallback;
+  throw new Error("No supported effort within budget for any authorized model");
+}
+
+const { selected, effort } = selectRoute(models, values.budget);
 const route = { provider: selected.provider, model: selected.slug };
 if (effort) route.reasoning_effort = effort;
 const settings = { budget: values.budget, route };

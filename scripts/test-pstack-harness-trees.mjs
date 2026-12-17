@@ -271,3 +271,53 @@ test("Codex keeps custom preset settings, comments and unsupported edited preset
   assert.equal(readFileSync(large, "utf8"), before.replace('small', 'large').replace('gpt-a', 'gpt-b').replace('medium', 'high'));
   assert.equal(readFileSync(small, "utf8"), before);
 });
+
+test("Codex retains a pin after it temporarily matches the default", () => {
+  const { home } = setupFixture();
+  const script = new URL("harness/pstack/codex/skills/setup-pstack/scripts/install-roles.mjs", root);
+  const models = ["gpt-a", "gpt-b", "gpt-c"].map(slug => ({ slug, supported_reasoning_levels: ["medium", "high", "xhigh"] }));
+  const run = (model, budget) => JSON.parse(execFileSync(process.execPath, [
+    script.pathname, "--codex-home", home, "--budget", budget, "--model", model,
+    "--catalog-json", JSON.stringify({ models }),
+  ], { encoding: "utf8" }));
+  const role = "pstack-arena-astra";
+  const path = join(home, "agents", role + ".toml");
+  writeFileSync(path, readFileSync(path, "utf8").replace('model = "gpt-a"', 'model = "gpt-b"'));
+  assert.equal(run("gpt-b", "medium").routes[role].custom, true);
+  assert.deepEqual(run("gpt-c", "small").routes[role], { model: "gpt-b", effort: "medium", custom: true });
+  assert.equal(run("gpt-c", "small").changed.length, 0);
+});
+
+test("Codex rejects lookalike preset headers before changing roles", () => {
+  const { home, run } = setupFixture();
+  const path = join(home, "pstack-large.config.toml");
+  const custom = '# pstack profile: large-local\nmodel = "gpt-a"\n';
+  writeFileSync(path, custom);
+  assert.throws(() => run("small", "gpt-b"), /custom preset/);
+  assert.equal(readFileSync(path, "utf8"), custom);
+  assert.match(readFileSync(join(home, "agents/pstack-feature.toml"), "utf8"), /model = "gpt-a"/);
+});
+
+test("Codex rejects empty catalog arguments before creating files", () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-empty-"));
+  const script = new URL("harness/pstack/codex/skills/setup-pstack/scripts/install-roles.mjs", root);
+  for (const args of [["--catalog", ""], ["--catalog", "  "], ["--catalog-json", ""], ["--catalog", "", "--catalog-json", "{}"]]) {
+    assert.throws(() => execFileSync(process.execPath, [script.pathname, "--codex-home", home,
+      "--model", "gpt-unavailable", "--budget", "large", ...args], { stdio: "pipe" }), /catalog/i);
+    assert.deepEqual(readdirSync(home), []);
+  }
+});
+
+test("DSH skips incompatible models while preferring eligible GPT routes", () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-compatible-"));
+  const script = new URL("harness/pstack/dsh/skills/setup-pstack/scripts/setup.mjs", root);
+  const run = models => JSON.parse(execFileSync(process.execPath, [script.pathname, "--profile-dir", home,
+    "--budget", "small", "--catalog-json", JSON.stringify({ models })], { encoding: "utf8", stdio: "pipe" }));
+  const first = { provider: "test", slug: "gpt-first", supported_reasoning_levels: ["high"] };
+  const other = { provider: "local", slug: "other", supported_reasoning_levels: ["medium"] };
+  const second = { ...other, slug: "auto/gpt-second" };
+  assert.equal(run([first, other, second]).route.model, second.slug);
+  assert.equal(run([first, other]).route.model, other.slug);
+  assert.throws(() => run([first]), /No supported effort/);
+  assert.equal(JSON.parse(readFileSync(join(home, "pstack-route.json"))).route.model, other.slug);
+});

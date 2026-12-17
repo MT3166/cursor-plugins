@@ -183,7 +183,7 @@ function has(files, path) {
 
 const upstream = file(join(PSTACK, "plugin.json"));
 const { name, version, description, license } = JSON.parse(upstream.bytes);
-const COMMUNITY_VERSION = "0.16.0";
+const COMMUNITY_VERSION = "0.16.1";
 
 function render(host, label) {
   const adapter = `docs/harness/${host}.md`;

@@ -1,6 +1,6 @@
 # pstack for DeepSeek Harness
 
-Community integration 0.16.0 of [Lauren Tan's pstack 0.15.51](https://github.com/cursor/plugins/tree/main/pstack). Use pstack to investigate bugs, compare implementations and review code in DSH.
+Community integration 0.16.1 of [Lauren Tan's pstack 0.15.51](https://github.com/cursor/plugins/tree/main/pstack). Use pstack to investigate bugs, compare implementations and review code in DSH.
 
 ## Install or update
 
@@ -24,8 +24,8 @@ Choose one budget. The target efforts are xhigh, high and medium respectively. S
 
 If model discovery or selection is disabled, children inherit the parent route. See the [DSH profile instructions](https://github.com/MT3166/cursor-plugins/blob/main/pstack/docs/harness/dsh.md) for the host settings.
 
-## Changes in 0.16.0
+## Changes in 0.16.1
 
-This release adds DSH-native model discovery, profile-specific routing and effort checks. The companion Codex release updates existing role budgets and preserves multiline instructions and custom preset settings.
+DSH skips models that cannot run within the selected budget and prefers compatible GPT routes. Codex retains manual model pins across default changes, checks preset ownership exactly and rejects empty catalog arguments.
 
 [Report an issue](https://github.com/MT3166/cursor-plugins/issues) · MIT
