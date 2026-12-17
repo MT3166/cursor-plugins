@@ -43,10 +43,10 @@ export function apply(ctx) {
     async get({ locator, rank, ...summary }, { signal } = {}) {
       const raw = await readFile(locator, { encoding: "utf8", signal });
       let content = raw.replace(frontmatter, "").trim();
-      if (summary.name === "pstack-setup-pstack") {
+      if (["pstack-setup-pstack", "pstack-status", "pstack-doctor"].includes(summary.name)) {
         content += profile ? "\n\nActive profile directory: " + JSON.stringify(profile)
           : "\n\nProfile directory unavailable. Stop before saving a route.";
-      } else if (profile) {
+      } else if (profile && summary.name !== "pstack-help") {
         try {
           const { route } = JSON.parse(await readFile(join(profile, "pstack-route.json"), "utf8"));
           if (typeof route?.provider !== "string" || typeof route.model !== "string") throw new Error("Invalid route");

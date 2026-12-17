@@ -40,7 +40,9 @@ Read paths relative to the base directory included with the loaded skill. The bu
 | `AskQuestion` | Use `ask_user_question` when offered, or ask in chat for a decision only the user can make. |
 | todolist | Use `todo_write` if offered, or keep the steps in the session. |
 | Run another pstack skill | Use `skill({ name: "pstack-<name>" })` for a model-invocable skill, or read `skills/<name>/SKILL.md` from the same installed bundle. Keep the original directory name when reading a file, including for manual-only skills called by an explicitly invoked workflow. |
-| `generalPurpose`, `poteto-agent`, `comment-sicko` | For a named pstack role, prepend the body of `agents/<role>.md` to the `subagent` prompt. Give `poteto-agent` the absolute paths to `poteto-mode/SKILL.md` and `worker.md`; use those paths in place of its Cursor plugin lookup. |
+| `generalPurpose` | Call the native `subagent` tool directly with the task description and a self-contained prompt. Skip role file lookup. |
+| `poteto-agent` | Prepend the body of `agents/poteto-agent.md` to the `subagent` prompt. Supply absolute paths to `poteto-mode/SKILL.md` and `worker.md` in place of the Cursor plugin lookup. |
+| `comment-sicko` | Prepend the body of `agents/comment-sicko.md` to the `subagent` prompt. |
 | `readonly: true` | Instruct the child to make no changes and check the worktree status. A prompt alone does not enforce read-only permissions. |
 | `environment: "cloud"`, `cloud_base_branch` | Use a local Git worktree at the requested base when isolation is needed, and pass it as `cwd` if the tool exposes it. Skip requirements that need a real Cursor cloud agent. |
 | `run_in_background: true`, `resume`, `file_attachments` | DSH handles completion asynchronously. Use `send_message` only when the profile exposes it and the child is continuable. Give the child absolute file paths in its prompt. |

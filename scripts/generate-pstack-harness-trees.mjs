@@ -20,9 +20,11 @@ const GITHUB = "https://github.com/cursor/plugins";
 const LINK = /\]\(([^)\s]+)\)/g;
 const README = `# pstack harness tree
 
-This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/docs/harness\`, \`pstack/README.md\`, \`pstack/LICENSE\`, \`pstack/plugin.json\`, and \`scripts/pstack-dsh\`. Do not edit it by hand.
+This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/docs/harness\`, \`pstack/README.md\`, \`pstack/LICENSE\`, \`pstack/plugin.json\`, \`scripts/pstack-community\`, and \`scripts/pstack-dsh\`. Do not edit it by hand.
 
 Cursor uses \`pstack/\` directly. Claude Code installs \`claude-code/\`, Codex installs \`codex/\`, and DeepSeek Harness installs \`dsh/\`. Each tree includes an adapter and installation instructions for its host. A relative link to an omitted pstack file points at that file on GitHub \`main\` instead.
+
+Quick starts: [Codex](codex/README.md) · [DSH](dsh/README.md) · [中文 Codex](codex/README.zh-CN.md) · [中文 DSH](dsh/README.zh-CN.md)
 
 After editing those sources, run \`${COMMAND}\` from the repository root and commit the result.
 `;
@@ -183,7 +185,44 @@ function has(files, path) {
 
 const upstream = file(join(PSTACK, "plugin.json"));
 const { name, version, description, license } = JSON.parse(upstream.bytes);
-const COMMUNITY_VERSION = "0.16.1";
+const COMMUNITY_VERSION = "0.17.0";
+const communitySkills = ["help", "status", "doctor"];
+const community = join(ROOT, "scripts", "pstack-community");
+
+function addCommunityFiles(host, label, files) {
+  const codex = host === "codex";
+  const vars = {
+    host: label, id: host, prefix: codex ? "$pstack:" : "/pstack-",
+    upstream: version, release: COMMUNITY_VERSION,
+    profile: codex ? "Use the active CODEX_HOME." : "Use the supplied active profile directory, safely quoted. Omit --profile-dir when unknown.",
+    args: codex ? "" : " --profile-dir '<active profile directory>'",
+    tools: codex ? "spawn_agent, agent_type and request_user_input" : "subagent, list_subagent_models and ask_user_question",
+    discovery: codex ? "Compare configured role names and routes with the current session catalog when available. Report missing role selectors or unverifiable models."
+      : "If available, query list_subagent_models for the saved provider, model and supported efforts. Report stale routes and inherited routing. Otherwise mark model availability unknown.",
+  };
+  const template = path => readFileSync(join(community, path), "utf8");
+  function add(path, source) {
+    const rendered = source.replace(/{{(\w+)}}/g, (_, key) => {
+      if (!Object.hasOwn(vars, key)) throw new Error("Unknown pstack template field " + key);
+      return vars[key];
+    });
+    files.set(path, { bytes: Buffer.from(rendered), executable: false });
+  }
+  const readme = codex ? template("codex.md") : readFileSync(join(ROOT, "scripts/pstack-dsh/README.md"), "utf8");
+  add("README.md", readme + template("compatibility.md"));
+  add("README.zh-CN.md", template("README.zh-CN.md"));
+  for (const name of communitySkills) {
+    const path = "skills/" + name;
+    if (files.has(path + "/SKILL.md")) throw new Error("Upstream skill conflicts with " + name);
+    add(path + "/SKILL.md", template(name + ".md"));
+    if (codex) add(path + "/agents/openai.yaml", "policy:\n  allow_implicit_invocation: false\n");
+  }
+  files.set("skills/status/inspect.mjs", file(join(community, "inspect.mjs")));
+  add("skills/status/bundle.json", JSON.stringify({
+    host, version: COMMUNITY_VERSION, upstream: version, skills: [...skills, ...communitySkills].sort(),
+  }, null, 2) + "\n");
+}
+
 
 function render(host, label) {
   const adapter = `docs/harness/${host}.md`;
@@ -254,6 +293,7 @@ function render(host, label) {
         .replace(/configured (?:feature|bug-fix|perf-issue|hillclimb|refactoring) model/g, `\`${role}\` role`));
     }
   }
+  if (host === "codex" || host === "dsh") addCommunityFiles(host, label, files);
   files.set("LICENSE", file(join(PSTACK, "LICENSE")));
   const addJson = (path, value) => files.set(path, { bytes: Buffer.from(`${JSON.stringify(value, null, 2)}\n`), executable: false });
   if (host === "claude-code") {
@@ -262,9 +302,7 @@ function render(host, label) {
   } else if (host === "codex") {
     addJson(".codex-plugin/plugin.json", { name, version: COMMUNITY_VERSION, description, skills: "./skills/" });
   } else if (host === "dsh") {
-    const readme = file(join(ROOT, "scripts", "pstack-dsh", "README.md"));
-    readme.bytes = Buffer.from(readme.bytes.toString("utf8").replace("{{upstream}}", version).replace("{{release}}", COMMUNITY_VERSION));
-    files.set("README.md", readme);
+    files.delete("skills/setup-pstack/scripts/roles.mjs");
     for (const path of ["index.js", "cordis.patch.yml"]) {
       files.set(path, file(join(ROOT, "scripts", "pstack-dsh", path)));
     }
@@ -281,7 +319,7 @@ function render(host, label) {
       },
       keywords: ["dsh-plugin", "pstack"],
       exports: { ".": "./index.js", "./package.json": "./package.json" },
-      files: ["index.js", "cordis.patch.yml", "skills", "agents", "docs"],
+      files: ["index.js", "cordis.patch.yml", "README.zh-CN.md", "skills", "agents", "docs"],
       engines: { dsh: ">=0.2.2-rc.5" },
       dependencies: { yaml: "^2.4.2" },
       dsh: { manifestVersion: 1, bundle: { patch: "./cordis.patch.yml" } },
@@ -338,5 +376,5 @@ if (process.argv.includes("--check")) {
     chmodSync(join(OUT, path), executable ? 0o755 : 0o644);
   }
   const wrapped = [...classes.values()].filter(({ wrap }) => wrap).length;
-  console.log(`${HOSTS.size} harness trees with ${skills.length} skills each, ${wrapped} SKILL.md files with the adapter line per tree`);
+  console.log(`${HOSTS.size} harness trees with ${skills.length} shared skills plus ${communitySkills.length} Codex/DSH skills, ${wrapped} SKILL.md files with the adapter line per tree`);
 }

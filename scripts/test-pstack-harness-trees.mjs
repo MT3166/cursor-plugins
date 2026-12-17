@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
 const root = new URL("../", import.meta.url);
@@ -153,13 +153,27 @@ test("DSH installs a versioned Cordis bundle with the skills and role prompts", 
   for (const directory of ["skills", "agents", "docs"]) assert.ok(manifest.files.includes(directory));
 });
 
+test("DSH delegates generalPurpose directly and loads only bundled role prompts", () => {
+  const tree = "harness/pstack/dsh";
+  const rows = text(tree + "/docs/harness/dsh.md").split("\n");
+  const general = rows.find(row => row.startsWith("| `generalPurpose` |"));
+  assert.ok(general, "generalPurpose needs a separate DSH mapping");
+  assert.match(general, /native `subagent` tool directly/);
+  assert.doesNotMatch(general, /agents\//);
+  for (const name of ["poteto-agent", "comment-sicko"]) {
+    const row = rows.find(line => line.startsWith("| ") && line.split("|")[1].includes(name));
+    assert.ok(row?.includes("agents/" + name + ".md"));
+    assert.ok(exists(tree + "/agents/" + name + ".md"));
+  }
+});
+
 test("DSH registers pstack-prefixed skill names and preserves invocation policies", async () => {
   const { apply } = await import(new URL("harness/pstack/dsh/index.js", root));
   let provider;
   apply({ skills: { registerProvider(factory) { provider = factory(); } } });
 
   const skills = await provider.list();
-  assert.deepEqual(skills.map(({ name }) => name).sort(), sourceSkills.map((name) => `pstack-${name}`).sort());
+  assert.deepEqual(skills.map(({ name }) => name).sort(), [...sourceSkills, "help", "status", "doctor"].map((name) => `pstack-${name}`).sort());
   const mode = skills.find(({ name }) => name === "pstack-poteto-mode");
   assert.deepEqual(mode.invocation, { modelInvocable: false, userInvocable: true });
   const loaded = await provider.get(mode);
@@ -213,6 +227,12 @@ test("DSH setup uses native discovery and stores a profile-specific fallback", a
   ], { encoding: "utf8" }));
   assert.equal(run("large").effort, "high");
   assert.equal(run("small").effort, "medium");
+  for (const name of ["pstack-status", "pstack-doctor"]) {
+    const content = await load(name);
+    assert.ok(content.includes(JSON.stringify(home)));
+    assert.doesNotMatch(content, /defaults override/);
+  }
+  assert.doesNotMatch(await load("pstack-help"), /defaults override/);
   assert.match(await load("pstack-poteto-mode"), /"provider":"local","model":"other","reasoning_effort":"medium"/);
 });
 
@@ -320,4 +340,95 @@ test("DSH skips incompatible models while preferring eligible GPT routes", () =>
   assert.equal(run([first, other]).route.model, other.slug);
   assert.throws(() => run([first]), /No supported effort/);
   assert.equal(JSON.parse(readFileSync(join(home, "pstack-route.json"))).route.model, other.slug);
+});
+
+for (const [host, prefix] of [["codex", "$pstack:"], ["dsh", "/pstack-"]]) {
+  test(host + " publishes manual help and diagnostics with bilingual entry points", () => {
+    const tree = "harness/pstack/" + host;
+    const bundle = json(tree + "/skills/status/bundle.json");
+    assert.equal(bundle.upstream, upstream.version);
+    assert.deepEqual(bundle.skills, [...sourceSkills, "help", "status", "doctor"].sort());
+    for (const name of ["help", "status", "doctor"]) {
+      const path = tree + "/skills/" + name;
+      const skill = text(path + "/SKILL.md");
+      assert.match(skill, /disable-model-invocation: true/);
+      assert.doesNotMatch(skill, /{{/);
+      if (host === "codex") assert.match(text(path + "/agents/openai.yaml"), /allow_implicit_invocation: false/);
+      for (const doc of ["README.md", "README.zh-CN.md"]) {
+        assert.ok(text(tree + "/" + doc).includes(prefix + name));
+      }
+    }
+  });
+}
+
+function inspect(host, mode, home, ...args) {
+  const script = new URL("harness/pstack/" + host + "/skills/status/inspect.mjs", root);
+  const flag = host === "codex" ? "--codex-home" : "--profile-dir";
+  const result = spawnSync(process.execPath, [script.pathname, mode, flag, home, ...args], { encoding: "utf8" });
+  assert.equal(result.stderr, "");
+  assert.doesNotMatch(result.stdout, /PRIVATE_MARKER/);
+  const report = JSON.parse(result.stdout);
+  assert.equal(result.status, report.result === "FAIL" ? 1 : 0);
+  assert.equal(report.skills, sourceSkills.length + 3);
+  return report;
+}
+
+test("Codex diagnostics distinguish missing, malformed, unsupported and stale roles without editing", t => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-check-"));
+  const initial = inspect("codex", "status", home);
+  if (initial.result === "UNKNOWN") {
+    assert.equal(initial.checks[0].code, "toml");
+    assert.notEqual(spawnSync("python3", ["-I", "-S", "-c", "import tomllib"]).status, 0);
+    return t.skip("Python tomllib unavailable");
+  }
+  assert.equal(initial.missingRoles.length, 12);
+  assert.deepEqual(readdirSync(home), []);
+  if (process.platform !== "win32") {
+    // Reproduce a login shell that resolves an older Python before a compatible one.
+    writeFileSync(join(home, "python3"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const script = new URL("harness/pstack/codex/skills/status/inspect.mjs", root);
+    const run = path => JSON.parse(execFileSync(process.execPath, [script.pathname, "status", "--codex-home", home], {
+      env: { ...process.env, PATH: path }, encoding: "utf8",
+    }));
+    assert.equal(run(home).result, "UNKNOWN");
+    assert.deepEqual(run(home + delimiter + process.env.PATH), initial);
+  }
+  mkdirSync(join(home, "agents"));
+  writeFileSync(join(home, "config.toml"), 'model_catalog_json = "models.json"\nsecret = "PRIVATE_MARKER"');
+  const path = join(home, "agents/pstack-feature.toml");
+  const invalid = 'name = "PRIVATE_MARKER';
+  writeFileSync(path, invalid);
+  const doctor = () => inspect("codex", "doctor", home);
+  assert.ok(doctor().checks.some(c => c.code === "role"));
+  assert.equal(readFileSync(path, "utf8"), invalid);
+  for (const name of initial.missingRoles) {
+    writeFileSync(join(home, "agents", name + ".toml"), 'name = "' + name + '"\nmodel = "gpt-a"\nmodel_reasoning_effort = "high"');
+  }
+  const setCatalog = (slug, level) => writeFileSync(join(home, "models.json"), JSON.stringify({ models: [{ slug, supported_reasoning_levels: [level] }] }));
+  setCatalog("gpt-a", "high");
+  assert.equal(inspect("codex", "status", home).configuredRoles, 12);
+  assert.deepEqual(doctor().checks.map(c => c.code), ["single-model-arena"]);
+  setCatalog("gpt-a", "low");
+  assert.ok(doctor().checks.some(c => c.code === "unsupported-effort"));
+  setCatalog("gpt-b", "high");
+  assert.ok(doctor().checks.some(c => c.code === "unavailable-model"));
+});
+
+test("DSH diagnostics read the selected profile, reject damaged or over-budget routes and preserve bytes", () => {
+  const home = mkdtempSync(join(tmpdir(), "pstack-profile-"));
+  const path = join(home, "pstack-route.json");
+  const catalog = join(home, "models.json");
+  const doctor = () => inspect("dsh", "doctor", home, "--catalog", catalog);
+  assert.equal(inspect("dsh", "status", home).routing, "inherited");
+  writeFileSync(catalog, JSON.stringify({ models: [{ provider: "local", slug: "other", supported_reasoning_levels: ["medium"] }] }));
+  const route = effort => JSON.stringify({ budget: "small", route: { provider: "local", model: "other", reasoning_effort: effort } });
+  for (const content of ["{PRIVATE_MARKER", route("xhigh"), route("invalid")]) {
+    writeFileSync(path, content);
+    assert.equal(doctor().result, "FAIL");
+    assert.equal(readFileSync(path, "utf8"), content);
+  }
+  writeFileSync(path, route("medium"));
+  assert.equal(doctor().result, "PASS");
+  assert.equal(inspect("dsh", "doctor", home).result, "UNKNOWN");
+  assert.equal(readFileSync(path, "utf8"), route("medium"));
 });
